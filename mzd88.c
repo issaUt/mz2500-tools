@@ -65,6 +65,17 @@ static void copy_cstr(char *dst, size_t dst_size, const char *src) {
     dst[len] = '\0';
 }
 
+#ifdef MZD88_LIBRARY
+#include "lib/mzd88.h"
+static _Noreturn void die(const char *message) {
+    mzd88_error(message);
+    abort();
+}
+static _Noreturn void die2(const char *prefix, const char *value) {
+    (void)value;
+    die(prefix);
+}
+#else
 static void die(const char *message) {
     fprintf(stderr, "error: %s\n", message);
     exit(1);
@@ -74,6 +85,8 @@ static void die2(const char *prefix, const char *value) {
     fprintf(stderr, "error: %s%s\n", prefix, value);
     exit(1);
 }
+
+#endif
 
 static uint16_t le16(const uint8_t *p) {
     return (uint16_t)(p[0] | (p[1] << 8));
@@ -512,13 +525,21 @@ static void write_block(Disk *disk, int block, const uint8_t data[BLOCK_FACTOR *
     write_record(disk, block * BLOCK_FACTOR + 1, data + SECTOR_SIZE);
 }
 
+#ifdef MZD88_LIBRARY
+static struct tm image_clock;
+#endif
+
 static void encode_time_bytes(uint8_t out[4]) {
+#ifdef MZD88_LIBRARY
+    const struct tm *tm = &image_clock;
+#else
     time_t t = time(NULL);
     struct tm *tm = localtime(&t);
     if (!tm) {
         memset(out, 0, 4);
         return;
     }
+#endif
     int year = (tm->tm_year + 1900) % 100;
     int month = tm->tm_mon + 1;
     int day = tm->tm_mday;
@@ -749,6 +770,13 @@ static int entry_blocks(Disk *disk, const DirectoryEntry *entry, int *blocks, in
     return count;
 }
 
+#ifdef MZD88_LIBRARY
+/* Library input is borrowed and never replaces an existing file. */
+static DirectoryEntry add_bytes(Disk *disk, const uint8_t *data, size_t data_len,
+                                const char *name, uint8_t mode,
+                                uint16_t load_addr, uint16_t exec_addr) {
+    const int force = 0, has_load = 1, has_exec = 1;
+#else
 static void add_file(Disk *disk, const char *source_path, const char *name_option, int mode_set,
                      uint8_t mode, int force, int has_load, uint16_t load_addr,
                      int has_exec, uint16_t exec_addr) {
@@ -759,6 +787,7 @@ static void add_file(Disk *disk, const char *source_path, const char *name_optio
     else { default_disk_name(source_path, name); resolve_directory(disk, "/"); }
     if (!mode_set) mode = infer_mode(source_path);
     if ((has_load || has_exec) && mode != MODE_OBJ) die("--load-addr/--exec-addr can be used only with OBJ files");
+#endif
 
     DirectoryEntry existing;
     int existing_index = find_entry(disk, name, &existing);
@@ -805,6 +834,11 @@ static void add_file(Disk *disk, const char *source_path, const char *name_optio
     encode_time_bytes(entry.timestamp);
     write_directory_entry(disk, entry_index, &entry);
     mark_blocks(disk, blocks, block_count, 1);
+#ifdef MZD88_LIBRARY
+    return entry;
+}
+#include "lib/api.inc"
+#else
     printf("added %s %s %u bytes\n", entry.name, mode_name(entry.mode), entry_byte_length(&entry));
     free(data);
 }
@@ -1158,3 +1192,5 @@ int main(int argc, char **argv) {
     }
     return 0;
 }
+
+#endif
